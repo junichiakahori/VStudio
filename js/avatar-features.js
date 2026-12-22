@@ -116,7 +116,11 @@ window.loadSettings = function loadSettings() {
     if (s.faceMask != null && faceMaskToggle) {
       faceMaskToggle.checked = s.faceMask;
       if (s.faceMask) {
-        setTimeout(() => toggleFaceMaskMode(true), 500);
+        setTimeout(() => {
+          if (typeof window.toggleFaceMaskMode === "function") {
+            window.toggleFaceMaskMode(true);
+          }
+        }, 500);
       }
     }
   } catch (e) {}
@@ -160,7 +164,9 @@ window.loadSettings = function loadSettings() {
       }
       if (!isCameraActive && cameraTrackToggle) {
         cameraTrackToggle.checked = true;
-        startCamera();
+        if (typeof window.startCamera === "function") {
+          window.startCamera();
+        }
       }
     } else {
       document.body.classList.remove("face-mask-mode");
@@ -175,6 +181,7 @@ window.loadSettings = function loadSettings() {
     }
     window.saveSettings();
   }
+  window.toggleFaceMaskMode = toggleFaceMaskMode;
 
   if (faceMaskToggle) {
     faceMaskToggle.addEventListener("change", () => {

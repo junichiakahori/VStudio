@@ -7,7 +7,7 @@
     <title>Web Live2D Avatar Studio</title>
     <meta name="description" content="Live2Dモデルを使ったリアルタイムVTuberアバタースタジオ。">
 
-    <link rel="stylesheet" href="/css/live2d-styles.css?v=4.0">
+    <link rel="stylesheet" href="/css/live2d-styles.css?v=4.2">
     <link
         href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Noto+Sans+JP:wght@300;500;700&display=swap"
         rel="stylesheet">
@@ -249,6 +249,11 @@
                     <!-- 動的にカテゴリ一覧が挿入されます -->
                 </div>
             </div>
+            <!-- カメラプレビュー枠: 部位Tuberモード時にLive2Dキャンバス(z-index:2)の背面に全画面配置できるようoverlayラッパー外に配置 -->
+            <div class="camera-preview-container" id="camera-preview-container" style="pointer-events:auto;">
+                <video id="webcam" autoplay playsinline muted></video>
+                <div class="camera-label">Webcam</div>
+            </div>
             <canvas id="live2d-canvas"></canvas>
             <!-- HTMLオーバーレイ群: Chrome GPU合成ちらつき防止のため独立レイヤー化 -->
             <div id="html-overlay-wrapper" style="position:absolute;inset:0;pointer-events:none;will-change:transform;transform:translateZ(0);z-index:3;">
@@ -258,10 +263,6 @@
                     <div class="subtitles-text" id="avatar-subtitles-text"></div>
                 </div>
                 <div class="comment-viewer" id="comment-viewer" style="pointer-events:auto;"></div>
-                <div class="camera-preview-container" id="camera-preview-container" style="pointer-events:auto;">
-                    <video id="webcam" autoplay playsinline muted></video>
-                    <div class="camera-label">Webcam</div>
-                </div>
                 <div class="loading-overlay" id="loading-overlay">
                     <div class="spinner"></div>
                     <p id="loading-text">Live2Dモデルを読み込み中...</p>
@@ -325,8 +326,8 @@
     <script src="/js/stream-wizard.js?v=20.3"></script>
     <script src="/js/obs-websocket.js?v=9.9"></script>
     <script src="/js/screen-overlay.js?v=10.2"></script>
-    <script src="/js/tracking-camera.js?v=9.8"></script>
-    <script src="/js/avatar-features.js?v=9.6"></script>
+    <script src="/js/tracking-camera.js?v=9.9"></script>
+    <script src="/js/avatar-features.js?v=9.8"></script>
     <script src="/js/reaction-effects.js?v=9.6"></script>
     <script src="/js/layout-manager.js?v=9.6"></script>
     <script src="/js/hot-reload.js?v=9.6"></script>
