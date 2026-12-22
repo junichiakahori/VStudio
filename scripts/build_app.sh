@@ -2,11 +2,11 @@
 set -e
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." && pwd )"
-APP_NAME="VStudio Dev.app"
+APP_NAME="VStudio.app"
 APP_DIR="$DIR/$APP_NAME"
 
 echo "================================================="
-echo "🔨 Building Native VStudio Dev.app (Dedicated Window)..."
+echo "🔨 Building Native VStudio.app (Dedicated Window)..."
 echo "================================================="
 
 # 1. Generate icon if not present
@@ -30,17 +30,17 @@ cat << 'EOF' > "$APP_DIR/Contents/Info.plist"
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>VStudioDev</string>
+    <string>VStudio</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.vstudio.dev.app</string>
+    <string>com.vstudio.app</string>
     <key>CFBundleName</key>
-    <string>VStudio Dev</string>
+    <string>VStudio</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0-dev</string>
+    <string>2.0</string>
     <key>CFBundleVersion</key>
     <string>2</string>
     <key>LSMinimumSystemVersion</key>
@@ -65,22 +65,26 @@ cat << 'EOF' > "$APP_DIR/Contents/Info.plist"
 EOF
 
 # 5. Compile Swift Native App Binary
-echo "⚡ Compiling Swift Native Dedicated App (Dev)..."
+echo "⚡ Compiling Swift Native Dedicated App..."
 swiftc "$DIR/src_native/main.swift" \
     -O \
     -target arm64-apple-macos11.3 \
     -framework Cocoa \
     -framework WebKit \
     -framework UniformTypeIdentifiers \
-    -o "$APP_DIR/Contents/MacOS/VStudioDev"
+    -framework AVFoundation \
+    -o "$APP_DIR/Contents/MacOS/VStudio"
+
+# 5.5 Ad-hoc code sign bundle so Info.plist (NSCameraUsageDescription / NSMicrophoneUsageDescription) is bound for macOS TCC
+codesign --force --deep --sign - "$APP_DIR"
 
 # 6. Create Desktop Shortcut / Copy
-DESKTOP_PATH="$HOME/Desktop/VStudio Dev.app"
+DESKTOP_PATH="$HOME/Desktop/VStudio.app"
 rm -rf "$DESKTOP_PATH"
 cp -R "$APP_DIR" "$DESKTOP_PATH"
 
 echo "================================================="
-echo "🎉 専用画面付き VStudio Dev.app のビルドが完了しました！"
+echo "🎉 専用画面付き VStudio.app のビルドが完了しました！"
 echo "📁 アプリの場所: $APP_DIR"
 echo "🖥️ デスクトップにも配置しました: $DESKTOP_PATH"
 echo "================================================="

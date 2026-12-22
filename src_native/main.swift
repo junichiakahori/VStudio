@@ -1,6 +1,7 @@
 import Cocoa
 import WebKit
 import UniformTypeIdentifiers
+import AVFoundation
 
 // Native Dedicated App for VStudio (macOS Native WebKit Wrapper)
 
@@ -31,7 +32,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
         
         let candidatePaths = [
             parentDir,
-            "/Users/junichiakahori/Documents/Antigravity/VStudio-dev",
             "/Users/junichiakahori/Documents/Antigravity/VStudio",
             FileManager.default.currentDirectoryPath
         ]
@@ -44,7 +44,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
         }
         
         if appPath.isEmpty {
-            appPath = "/Users/junichiakahori/Documents/Antigravity/VStudio-dev"
+            appPath = "/Users/junichiakahori/Documents/Antigravity/VStudio"
         }
 
         // 1. Setup Mac Native Menu Bar
@@ -68,10 +68,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
             backing: .buffered,
             defer: false
         )
-        window.title = "🎙️ VStudio (Dev)"
+        window.title = "🎙️ VStudio"
         window.isMovable = true
         window.isMovableByWindowBackground = true
-        window.setFrameAutosaveName("VStudioDevMainWindow")
+        window.setFrameAutosaveName("VStudioMainWindow")
         window.delegate = self
         window.minSize = NSSize(width: 900, height: 600)
         window.backgroundColor = NSColor(red: 0.08, green: 0.08, blue: 0.11, alpha: 1.0)
@@ -220,7 +220,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
         }
         
         let timestamp = String(Int(Date().timeIntervalSince1970))
-        if let url = URL(string: "http://localhost:8444/log_console.html?v=\(timestamp)") {
+        if let url = URL(string: "http://localhost:8443/log_console.html?v=\(timestamp)") {
             let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10.0)
             logWebView?.load(req)
         }
@@ -340,7 +340,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
         checkTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
             guard let self = self else { return }
             attempts += 1
-            if self.checkPort(8444) {
+            if self.checkPort(8443) {
                 timer.invalidate()
                 self.loadVStudioPage()
             } else if attempts >= 24 {
@@ -391,7 +391,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
     }
 
     func loadVStudioPage() {
-        guard let url = URL(string: "http://localhost:8444/live2d.html") else { return }
+        guard let url = URL(string: "http://localhost:8443/live2d.html") else { return }
         
         // URLにタイムスタンプ（?v=...）を付与して、Viteの古いJS/CSSキャッシュを確実にバイパスさせる
         var mutableReq = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10.0)
@@ -514,6 +514,87 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
         }
     }
     
+    // MARK: - WKUIDelegate: Camera & Microphone Permission (macOS 12+)
+    @available(macOS 12.0, *)
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        let host = origin.host.lowercased()
+        guard host == "localhost" || host == "127.0.0.1" else {
+            decisionHandler(.prompt)
+            return
+        }
+
+        let needVideo = (type == .camera || type == .cameraAndMicrophone)
+        let needAudio = (type == .microphone || type == .cameraAndMicrophone)
+
+        func ensureAccess(video: Bool, audio: Bool) {
+            if video {
+                let status = AVCaptureDevice.authorizationStatus(for: .video)
+                switch status {
+                case .authorized:
+                    ensureAccess(video: false, audio: audio)
+                case .notDetermined:
+                    AVCaptureDevice.requestAccess(for: .video) { granted in
+                        DispatchQueue.main.async {
+                            if granted {
+                                ensureAccess(video: false, audio: audio)
+                            } else {
+                                decisionHandler(.deny)
+                            }
+                        }
+                    }
+                case .denied, .restricted:
+                    print("[VStudio Native] Camera access denied or restricted by macOS Privacy settings.")
+                    DispatchQueue.main.async {
+                        decisionHandler(.deny)
+                    }
+                @unknown default:
+                    DispatchQueue.main.async {
+                        decisionHandler(.prompt)
+                    }
+                }
+                return
+            }
+
+            if audio {
+                let status = AVCaptureDevice.authorizationStatus(for: .audio)
+                switch status {
+                case .authorized:
+                    DispatchQueue.main.async {
+                        decisionHandler(.grant)
+                    }
+                case .notDetermined:
+                    AVCaptureDevice.requestAccess(for: .audio) { granted in
+                        DispatchQueue.main.async {
+                            decisionHandler(granted ? .grant : .deny)
+                        }
+                    }
+                case .denied, .restricted:
+                    print("[VStudio Native] Microphone access denied or restricted by macOS Privacy settings.")
+                    DispatchQueue.main.async {
+                        decisionHandler(.deny)
+                    }
+                @unknown default:
+                    DispatchQueue.main.async {
+                        decisionHandler(.prompt)
+                    }
+                }
+                return
+            }
+
+            DispatchQueue.main.async {
+                decisionHandler(.grant)
+            }
+        }
+
+        ensureAccess(video: needVideo, audio: needAudio)
+    }
+
     // MARK: - WKUIDelegate: File Picker (<input type="file">)
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         let openPanel = NSOpenPanel()
@@ -673,7 +754,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            if let url = URL(string: "http://localhost:8444/live2d.html") {
+            if let url = URL(string: "http://localhost:8443/live2d.html") {
                 self?.webView.load(URLRequest(url: url))
             }
             self?.hideLoadingUI()

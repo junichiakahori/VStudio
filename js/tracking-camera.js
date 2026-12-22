@@ -86,7 +86,15 @@ window.initMic = async function initMic() {
     }
     loop();
   } catch (err) {
-    micStatus.textContent = "許可エラー";
+    console.error("[Mic] マイク起動エラー:", err?.name, err?.message, err);
+    if (err && (err.name === "NotFoundError" || err.name === "DevicesNotFoundError")) {
+      micStatus.textContent = "マイク未検出";
+    } else if (err && (err.name === "NotReadableError" || err.name === "TrackStartError")) {
+      micStatus.textContent = "マイク使用中";
+    } else {
+      micStatus.textContent = "マイク許可エラー";
+    }
+    micStatus.title = `${err?.name || "Error"}: ${err?.message || ""}`;
     micToggle.checked = false;
   }
 };
@@ -98,29 +106,159 @@ window.initMic = async function initMic() {
   // =====================================================================
   // MediaPipe 手トラッキング
   // =====================================================================
+  window._cameraLoopRafId = window._cameraLoopRafId || null;
+  window._lastMediaPipeTs = window._lastMediaPipeTs || 0;
+  window._lastHandMediaPipeTs = window._lastHandMediaPipeTs || 0;
+  window._cameraDetectErrorCount = 0;
+  window._cameraGraphRecovering = false;
 
-  async function startCamera() {
-    if (!faceLandmarker) await window.initFaceLandmarker();
-    if (!faceLandmarker) return;
+  function formatCameraErrorStatus(err) {
+    const name = err && err.name ? err.name : "";
+    if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+      return "カメラ許可エラー";
+    }
+    if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+      return "カメラ未検出";
+    }
+    if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") {
+      return "カメラ使用中エラー";
+    }
+    if (name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError") {
+      return "カメラ解像度エラー";
+    }
+    return "カメラ起動エラー";
+  }
 
-    if (isHandTrackActive && !handLandmarker) {
-      await window.initHandLandmarker();
+  async function acquireCameraStream() {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+      const err = new Error("この環境では navigator.mediaDevices.getUserMedia が利用できません（HTTPS または localhost で開いてください）");
+      err.name = "SecurityError";
+      throw err;
     }
 
+    const primaryConstraints = {
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+      audio: false,
+    };
+
+    try {
+      return await navigator.mediaDevices.getUserMedia(primaryConstraints);
+    } catch (firstErr) {
+      // 解像度・facingMode 制約が一部カメラ（仮想カメラ等）で弾かれた場合は汎用制約へフォールバック
+      if (
+        firstErr &&
+        (firstErr.name === "OverconstrainedError" ||
+          firstErr.name === "ConstraintNotSatisfiedError" ||
+          firstErr.name === "NotFoundError")
+      ) {
+        console.warn("[Camera] 標準制約での取得に失敗したため汎用制約へフォールバックします:", firstErr.name, firstErr.message);
+        return await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+      throw firstErr;
+    }
+  }
+
+  async function waitForVideoFrameReady(videoEl, timeoutMs = 5000) {
+    if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+      return true;
+    }
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        videoEl.removeEventListener("loadeddata", check);
+        videoEl.removeEventListener("loadedmetadata", check);
+        videoEl.removeEventListener("playing", check);
+        videoEl.removeEventListener("canplay", check);
+        resolve(ok);
+      };
+      const check = () => {
+        if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+          done(true);
+        }
+      };
+      const timer = setTimeout(() => done(videoEl.videoWidth > 0 && videoEl.videoHeight > 0), timeoutMs);
+      videoEl.addEventListener("loadeddata", check);
+      videoEl.addEventListener("loadedmetadata", check);
+      videoEl.addEventListener("playing", check);
+      videoEl.addEventListener("canplay", check);
+      check();
+    });
+  }
+
+  async function startCamera() {
+    if (window._cameraStarting) return;
+    window._cameraStarting = true;
+
     cameraStatus.textContent = "起動中...";
+    cameraStatus.title = "";
     if (micToggle.checked) {
       micToggle.checked = false;
       micStatus.textContent = "カメラ優先中";
       micStatus.classList.remove("active");
     }
 
+    let acquiredStream = null;
     try {
-      webcamStream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 640, height: 480, facingMode: "user" },
-        audio: false,
-      });
+      // 1. WebKit/Safari のユーザージェスチャ有効期限内に確実にカメラ許可を取得するため、
+      //    AIモデルの非同期ロードより先に getUserMedia() を呼び出す
+      acquiredStream = await acquireCameraStream();
+
+      // 取得待ちの間にユーザーがトグルをOFFにした場合は即座にストリーム解放
+      if (!cameraTrackToggle.checked) {
+        acquiredStream.getTracks().forEach((t) => t.stop());
+        cameraStatus.textContent = "カメラ無効";
+        return;
+      }
+
+      // 2. 先に video 要素へストリームを接続して再生準備を進める（WebKit対策で muted / playsInline を明示）
+      if (webcamStream && webcamStream !== acquiredStream) {
+        webcamStream.getTracks().forEach((t) => t.stop());
+      }
+      webcamStream = acquiredStream;
+      video.muted = true;
+      video.playsInline = true;
+      video.setAttribute("muted", "");
+      video.setAttribute("playsinline", "");
       video.srcObject = webcamStream;
-      video.onloadeddata = runCameraLoop;
+      try {
+        await video.play();
+      } catch (playErr) {
+        console.warn("[Camera] video.play() 警告（続行します）:", playErr?.name, playErr?.message);
+      }
+
+      // 3. AI認識モデルをロード
+      if (!faceLandmarker) await window.initFaceLandmarker();
+      if (!faceLandmarker) {
+        stopCamera();
+        return;
+      }
+
+      if (isHandTrackActive && !handLandmarker) {
+        await window.initHandLandmarker();
+      }
+
+      // モデルロード中にユーザーがOFFにしていた場合
+      if (!cameraTrackToggle.checked) {
+        stopCamera();
+        return;
+      }
+
+      // 4. video の実フレーム解像度（videoWidth > 0 && videoHeight > 0）が確定するまで待機
+      const frameReady = await waitForVideoFrameReady(video, 5000);
+      console.log(
+        `[Camera] ✅ カメラ起動完了 (ready=${frameReady}, size=${video.videoWidth}x${video.videoHeight}, readyState=${video.readyState})`,
+      );
+
+      if (window._cameraLoopRafId) {
+        cancelAnimationFrame(window._cameraLoopRafId);
+        window._cameraLoopRafId = null;
+      }
+      lastVideoTime = -1;
+      window._cameraDetectErrorCount = 0;
+      window._cameraGraphRecovering = false;
       isCameraActive = true;
       cameraStatus.textContent = "トラッキング中";
       cameraStatus.classList.add("active");
@@ -131,18 +269,42 @@ window.initMic = async function initMic() {
       if (blinkTimer) clearTimeout(blinkTimer);
       if (cameraPreviewToggle.checked)
         cameraPreviewContainer.classList.add("visible");
+
+      window._cameraLoopRafId = requestAnimationFrame(runCameraLoop);
     } catch (err) {
-      cameraStatus.textContent = "許可エラー";
+      console.error("[Camera] ❌ カメラ起動エラー:", err?.name, err?.message, err);
+      if (acquiredStream) {
+        acquiredStream.getTracks().forEach((t) => t.stop());
+      }
+      if (webcamStream) {
+        webcamStream.getTracks().forEach((t) => t.stop());
+        webcamStream = null;
+      }
+      if (video) {
+        video.srcObject = null;
+      }
+      isCameraActive = false;
+      cameraStatus.textContent = formatCameraErrorStatus(err);
+      cameraStatus.title = `${err?.name || "Error"}: ${err?.message || ""}`;
       cameraStatus.classList.remove("active");
       cameraTrackToggle.checked = false;
       window.scheduleBlink();
+    } finally {
+      window._cameraStarting = false;
     }
   }
 
   function stopCamera() {
     isCameraActive = false;
     isFaceDetected = false;
+    if (window._cameraLoopRafId) {
+      cancelAnimationFrame(window._cameraLoopRafId);
+      window._cameraLoopRafId = null;
+    }
+    lastVideoTime = -1;
+    window._cameraDetectErrorCount = 0;
     cameraStatus.textContent = "カメラ無効";
+    cameraStatus.title = "";
     cameraStatus.classList.remove("active");
     if (webcamStream) {
       webcamStream.getTracks().forEach((t) => t.stop());
@@ -172,12 +334,61 @@ window.initMic = async function initMic() {
   }
 
   async function runCameraLoop() {
-    if (!isCameraActive || !faceLandmarker) return;
+    if (!isCameraActive || !faceLandmarker) {
+      window._cameraLoopRafId = null;
+      return;
+    }
+    if (
+      !video ||
+      video.readyState < 2 ||
+      video.videoWidth === 0 ||
+      video.videoHeight === 0 ||
+      window._cameraGraphRecovering
+    ) {
+      window._cameraLoopRafId = requestAnimationFrame(runCameraLoop);
+      return;
+    }
     if (video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
-      const result = faceLandmarker.detectForVideo(video, Date.now());
+      const detectTs = Math.max(
+        Math.floor(performance.now()),
+        (window._lastMediaPipeTs || 0) + 1,
+      );
+      window._lastMediaPipeTs = detectTs;
 
-      if (result.faceLandmarks && result.faceLandmarks.length > 0) {
+      let result = null;
+      try {
+        result = faceLandmarker.detectForVideo(video, detectTs);
+        window._cameraDetectErrorCount = 0;
+      } catch (detectErr) {
+        window._cameraDetectErrorCount = (window._cameraDetectErrorCount || 0) + 1;
+        if (window._cameraDetectErrorCount === 1) {
+          console.error("[Camera] FaceLandmarker 推論エラー:", detectErr?.message || detectErr);
+        }
+        // MediaPipe Graph 破損時は自動で1回だけ再初期化して復旧を図る
+        if (window._cameraDetectErrorCount >= 3 && !window._cameraGraphRecovering) {
+          window._cameraGraphRecovering = true;
+          console.warn("[Camera] MediaPipe グラフ破損を検知したため、顔認識モデルを自動再初期化します...");
+          try {
+            if (faceLandmarker && typeof faceLandmarker.close === "function") {
+              faceLandmarker.close();
+            }
+          } catch (_) {}
+          faceLandmarker = null;
+          window.initFaceLandmarker().finally(() => {
+            window._cameraDetectErrorCount = 0;
+            window._cameraGraphRecovering = false;
+            if (isCameraActive && faceLandmarker) {
+              window._cameraLoopRafId = requestAnimationFrame(runCameraLoop);
+            }
+          });
+          return;
+        }
+        window._cameraLoopRafId = requestAnimationFrame(runCameraLoop);
+        return;
+      }
+
+      if (result && result.faceLandmarks && result.faceLandmarks.length > 0) {
         isFaceDetected = true;
         if (blinkTimer) {
           clearTimeout(blinkTimer);
@@ -292,9 +503,19 @@ window.initMic = async function initMic() {
       let rightHandDetected = false;
 
       if (isHandTrackActive && handLandmarker) {
-        const handResult = handLandmarker.detectForVideo(video, Date.now());
+        let handResult = null;
+        try {
+          const handTs = Math.max(
+            Math.floor(performance.now()),
+            (window._lastHandMediaPipeTs || 0) + 1,
+          );
+          window._lastHandMediaPipeTs = handTs;
+          handResult = handLandmarker.detectForVideo(video, handTs);
+        } catch (handErr) {
+          console.warn("[Camera] HandLandmarker 推論エラー:", handErr?.message || handErr);
+        }
 
-        if (handResult.landmarks && handResult.landmarks.length > 0) {
+        if (handResult && handResult.landmarks && handResult.landmarks.length > 0) {
           const info = [];
           for (let j = 0; j < handResult.landmarks.length; j++) {
             const w = handResult.landmarks[j][0];
@@ -405,7 +626,7 @@ window.initMic = async function initMic() {
         }
       }
     }
-    requestAnimationFrame(runCameraLoop);
+    window._cameraLoopRafId = requestAnimationFrame(runCameraLoop);
   }
 
   cameraTrackToggle.addEventListener("change", () => {
@@ -426,18 +647,26 @@ window.initMic = async function initMic() {
       isHandTrackActive = true;
       handStatus.textContent = "初期化中...";
       handStatus.classList.add("active");
-      await window.initHandLandmarker();
-      if (handLandmarker) {
-        handStatus.textContent = "手認識有効";
-        if (!isCameraActive) {
-          cameraTrackToggle.checked = true;
-          await startCamera();
+      if (!isCameraActive) {
+        // カメラ未起動の場合はユーザージェスチャ直後にカメラ許可取得とハンドモデル初期化を一括実行
+        cameraTrackToggle.checked = true;
+        await startCamera();
+        if (!isCameraActive || !handLandmarker) {
+          isHandTrackActive = false;
+          handTrackToggle.checked = false;
+          handStatus.textContent = isCameraActive ? "初期化失敗" : "カメラ未起動";
+          handStatus.classList.remove("active");
         }
       } else {
-        isHandTrackActive = false;
-        handTrackToggle.checked = false;
-        handStatus.textContent = "初期化失敗";
-        handStatus.classList.remove("active");
+        await window.initHandLandmarker();
+        if (handLandmarker) {
+          handStatus.textContent = "手認識有効";
+        } else {
+          isHandTrackActive = false;
+          handTrackToggle.checked = false;
+          handStatus.textContent = "初期化失敗";
+          handStatus.classList.remove("active");
+        }
       }
     } else {
       isHandTrackActive = false;
