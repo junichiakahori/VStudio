@@ -427,6 +427,15 @@
                 </label>
                 <div class="camera-status" id="camera-status">カメラ無効</div>
             </div>
+            <div class="control-group camera-device-group">
+                <label class="camera-device-label" for="camera-device-select">📷 使用するカメラ</label>
+                <div class="camera-device-row">
+                    <select id="camera-device-select" class="camera-device-select" aria-label="使用するカメラデバイス">
+                        <option value="">自動（デフォルト）</option>
+                    </select>
+                    <button type="button" id="camera-device-refresh-btn" class="camera-device-refresh-btn" title="カメラ一覧を再取得">🔄</button>
+                </div>
+            </div>
             <div class="control-group">
                 <label class="switch-label">
                     <span>カメラ映像を表示</span>

@@ -28,6 +28,10 @@ window.saveSettings = function saveSettings() {
       offsetX,
       offsetY,
       cameraTrack: cameraTrackToggle.checked,
+      cameraDeviceId:
+        (window.cameraDeviceSelect && window.cameraDeviceSelect.value) ||
+        localStorage.getItem("savedCameraDeviceId") ||
+        "",
       autoBlink: autoBlinkToggle.checked,
       idleAnim: idleAnimToggle.checked,
       cameraPreview: cameraPreviewToggle.checked,
@@ -69,10 +73,18 @@ window.loadSettings = function loadSettings() {
     if (s.idleAnim != null) idleAnimToggle.checked = s.idleAnim;
     if (s.cameraPreview != null) cameraPreviewToggle.checked = s.cameraPreview;
     if (s.micSync != null) micToggle.checked = s.micSync;
+    if (typeof s.cameraDeviceId === "string" && s.cameraDeviceId) {
+      localStorage.setItem("savedCameraDeviceId", s.cameraDeviceId);
+      if (window.cameraDeviceSelect) {
+        window.cameraDeviceSelect.value = s.cameraDeviceId;
+      }
+    }
     if (s.cameraTrack != null) {
       cameraTrackToggle.checked = s.cameraTrack;
       if (s.cameraTrack) {
-        setTimeout(() => startCamera(), 500);
+        setTimeout(() => {
+          if (typeof window.startCamera === "function") window.startCamera();
+        }, 500);
       }
     }
     if (s.handTrack != null) {

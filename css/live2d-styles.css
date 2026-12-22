@@ -428,6 +428,86 @@ input:checked + .slider:before { transform: translateX(21px); }
     text-shadow: 0 0 8px var(--secondary-glow);
 }
 
+.camera-device-group {
+    width: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.camera-device-label {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    word-break: keep-all;
+}
+
+.camera-device-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.camera-device-select {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+    background: #1a1a2e;
+    border: 1px solid var(--border-neon);
+    border-radius: 6px;
+    padding: 0.42rem 0.55rem;
+    color: #fff;
+    font-size: 0.78rem;
+    outline: none;
+    text-overflow: ellipsis;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.camera-device-select:hover,
+.camera-device-select:focus,
+.camera-device-select:focus-visible {
+    border-color: var(--primary);
+    box-shadow: 0 2px 12px rgba(0, 210, 211, 0.45);
+    outline: none;
+}
+
+.camera-device-refresh-btn {
+    flex: 0 0 34px;
+    width: 34px;
+    height: 32px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 210, 211, 0.14);
+    border: 1px solid var(--border-neon);
+    border-radius: 6px;
+    color: #fff;
+    font-size: 0.85rem;
+    cursor: pointer;
+    outline: none;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.camera-device-refresh-btn:hover,
+.camera-device-refresh-btn:focus,
+.camera-device-refresh-btn:focus-visible {
+    transform: translateY(-1px);
+    background: rgba(0, 210, 211, 0.28);
+    border-color: var(--primary);
+    box-shadow: 0 2px 12px rgba(0, 210, 211, 0.5);
+    outline: none;
+}
+
+.camera-device-refresh-btn:active {
+    transform: translateY(0);
+    box-shadow: 0 1px 4px rgba(0, 210, 211, 0.35);
+}
+
 .slider-container {
     display: flex;
     flex-direction: column;

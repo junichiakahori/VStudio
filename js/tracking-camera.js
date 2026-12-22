@@ -112,6 +112,76 @@ window.initMic = async function initMic() {
   window._cameraDetectErrorCount = 0;
   window._cameraGraphRecovering = false;
 
+  const cameraDeviceSelect = document.getElementById("camera-device-select");
+  const cameraDeviceRefreshBtn = document.getElementById("camera-device-refresh-btn");
+  window.cameraDeviceSelect = cameraDeviceSelect;
+
+  function getSelectedCameraDeviceId() {
+    if (cameraDeviceSelect && typeof cameraDeviceSelect.value === "string") {
+      return cameraDeviceSelect.value;
+    }
+    return localStorage.getItem("savedCameraDeviceId") || "";
+  }
+
+  async function refreshCameraDevices(options = {}) {
+    const { requestPermissionIfEmpty = false, activeTrackDeviceId = "" } = options;
+    if (!cameraDeviceSelect || !navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== "function") {
+      return [];
+    }
+
+    try {
+      let devices = await navigator.mediaDevices.enumerateDevices();
+      let videoInputs = devices.filter((d) => d.kind === "videoinput");
+
+      // 再読込ボタン押下時など、未許可でデバイス名が空の場合は一時的にカメラ権限を取得して正式名称を反映
+      const allLabelsEmpty = videoInputs.length > 0 && videoInputs.every((d) => !d.label);
+      if (requestPermissionIfEmpty && (videoInputs.length === 0 || allLabelsEmpty) && !isCameraActive) {
+        try {
+          const tempStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          tempStream.getTracks().forEach((t) => t.stop());
+          devices = await navigator.mediaDevices.enumerateDevices();
+          videoInputs = devices.filter((d) => d.kind === "videoinput");
+        } catch (permErr) {
+          console.warn("[Camera] デバイス名取得のための権限取得をスキップ:", permErr?.name, permErr?.message);
+        }
+      }
+
+      const savedId = localStorage.getItem("savedCameraDeviceId") || "";
+      const currentVal = cameraDeviceSelect.value || savedId || activeTrackDeviceId || "";
+
+      cameraDeviceSelect.innerHTML = "";
+      const defaultOpt = document.createElement("option");
+      defaultOpt.value = "";
+      defaultOpt.textContent = "自動（デフォルト）";
+      cameraDeviceSelect.appendChild(defaultOpt);
+
+      videoInputs.forEach((dev, idx) => {
+        const opt = document.createElement("option");
+        opt.value = dev.deviceId || "";
+        opt.textContent = dev.label && dev.label.trim() ? dev.label.trim() : `カメラ ${idx + 1}`;
+        cameraDeviceSelect.appendChild(opt);
+      });
+
+      // 保存済み or 選択中デバイスが一覧に存在すれば選択を復元
+      const exists = Array.from(cameraDeviceSelect.options).some((o) => o.value === currentVal);
+      if (currentVal && exists) {
+        cameraDeviceSelect.value = currentVal;
+      } else {
+        cameraDeviceSelect.value = "";
+      }
+
+      console.log(
+        `[Camera] 📷 カメラデバイス一覧を更新しました (${videoInputs.length}台):`,
+        videoInputs.map((d, i) => d.label || `カメラ ${i + 1}`).join(" / "),
+      );
+      return videoInputs;
+    } catch (err) {
+      console.warn("[Camera] カメラデバイス一覧の取得に失敗:", err?.name, err?.message);
+      return [];
+    }
+  }
+  window.refreshCameraDevices = refreshCameraDevices;
+
   function formatCameraErrorStatus(err) {
     const name = err && err.name ? err.name : "";
     if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
@@ -129,28 +199,53 @@ window.initMic = async function initMic() {
     return "カメラ起動エラー";
   }
 
-  async function acquireCameraStream() {
+  async function acquireCameraStream(preferredDeviceId = "") {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
       const err = new Error("この環境では navigator.mediaDevices.getUserMedia が利用できません（HTTPS または localhost で開いてください）");
       err.name = "SecurityError";
       throw err;
     }
 
+    const targetDeviceId = preferredDeviceId || getSelectedCameraDeviceId();
+    const videoConstraint = { width: { ideal: 640 }, height: { ideal: 480 } };
+    if (targetDeviceId) {
+      videoConstraint.deviceId = { exact: targetDeviceId };
+    } else {
+      videoConstraint.facingMode = "user";
+    }
+
     const primaryConstraints = {
-      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+      video: videoConstraint,
       audio: false,
     };
 
     try {
       return await navigator.mediaDevices.getUserMedia(primaryConstraints);
     } catch (firstErr) {
-      // 解像度・facingMode 制約が一部カメラ（仮想カメラ等）で弾かれた場合は汎用制約へフォールバック
-      if (
+      const isConstraintOrNotFound =
         firstErr &&
         (firstErr.name === "OverconstrainedError" ||
           firstErr.name === "ConstraintNotSatisfiedError" ||
-          firstErr.name === "NotFoundError")
-      ) {
+          firstErr.name === "NotFoundError");
+
+      // 指定デバイスで解像度制約だけ通らなかった場合、まず解像度制約を外して同じデバイスで再試行
+      if (targetDeviceId && isConstraintOrNotFound) {
+        try {
+          console.warn("[Camera] 指定デバイスの解像度制約を外して再試行します:", firstErr.name);
+          return await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: targetDeviceId } },
+            audio: false,
+          });
+        } catch (secondErr) {
+          console.warn("[Camera] 指定カメラが利用できないためデフォルトカメラへフォールバックします:", secondErr?.name, secondErr?.message);
+          if (cameraDeviceSelect) cameraDeviceSelect.value = "";
+          localStorage.setItem("savedCameraDeviceId", "");
+          return await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+      }
+
+      // 解像度・facingMode 制約が一部カメラ（仮想カメラ等）で弾かれた場合は汎用制約へフォールバック
+      if (isConstraintOrNotFound) {
         console.warn("[Camera] 標準制約での取得に失敗したため汎用制約へフォールバックします:", firstErr.name, firstErr.message);
         return await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
@@ -248,9 +343,14 @@ window.initMic = async function initMic() {
 
       // 4. video の実フレーム解像度（videoWidth > 0 && videoHeight > 0）が確定するまで待機
       const frameReady = await waitForVideoFrameReady(video, 5000);
+      const activeTrack = webcamStream.getVideoTracks()[0];
+      const activeSettings = activeTrack && typeof activeTrack.getSettings === "function" ? activeTrack.getSettings() : {};
+      const activeLabel = (activeTrack && activeTrack.label) || "デフォルトカメラ";
       console.log(
-        `[Camera] ✅ カメラ起動完了 (ready=${frameReady}, size=${video.videoWidth}x${video.videoHeight}, readyState=${video.readyState})`,
+        `[Camera] ✅ カメラ起動完了 (device="${activeLabel}", ready=${frameReady}, size=${video.videoWidth}x${video.videoHeight}, readyState=${video.readyState})`,
       );
+      // 権限確定後に正式なカメラ名一覧をプルダウンへ自動反映
+      refreshCameraDevices({ activeTrackDeviceId: activeSettings.deviceId || "" });
 
       if (window._cameraLoopRafId) {
         cancelAnimationFrame(window._cameraLoopRafId);
@@ -641,6 +741,58 @@ window.initMic = async function initMic() {
     else stopCamera();
     window.saveSettings();
   });
+
+  // カメラデバイス切り替え（稼働中なら即座にシームレス切替）
+  if (cameraDeviceSelect) {
+    cameraDeviceSelect.addEventListener("change", async () => {
+      const selectedId = cameraDeviceSelect.value || "";
+      localStorage.setItem("savedCameraDeviceId", selectedId);
+      if (typeof window.saveSettings === "function") {
+        window.saveSettings();
+      }
+      const selectedLabel =
+        cameraDeviceSelect.options[cameraDeviceSelect.selectedIndex]?.textContent || "自動";
+      console.log(`[Camera] 🔄 カメラデバイス変更: ${selectedLabel} (${selectedId || "default"})`);
+
+      if (isCameraActive || cameraTrackToggle.checked) {
+        // 既存トラックを解放してから新カメラを起動（USB/連係カメラの占有競合を防止）
+        if (window._cameraLoopRafId) {
+          cancelAnimationFrame(window._cameraLoopRafId);
+          window._cameraLoopRafId = null;
+        }
+        if (webcamStream) {
+          webcamStream.getTracks().forEach((t) => t.stop());
+          webcamStream = null;
+        }
+        if (video) {
+          video.srcObject = null;
+        }
+        isCameraActive = false;
+        await startCamera();
+      }
+    });
+  }
+
+  if (cameraDeviceRefreshBtn) {
+    cameraDeviceRefreshBtn.addEventListener("click", async () => {
+      cameraDeviceRefreshBtn.disabled = true;
+      try {
+        await refreshCameraDevices({ requestPermissionIfEmpty: true });
+      } finally {
+        cameraDeviceRefreshBtn.disabled = false;
+      }
+    });
+  }
+
+  // USBカメラ・iPhone連係カメラ等の抜き差しを自動検知して一覧更新
+  if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === "function") {
+    navigator.mediaDevices.addEventListener("devicechange", () => {
+      refreshCameraDevices();
+    });
+  }
+
+  // 初期ロード時にカメラ一覧を反映
+  refreshCameraDevices();
 
   cameraPreviewToggle.addEventListener("change", () => {
     if (isCameraActive && cameraPreviewToggle.checked)
