@@ -256,7 +256,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // 瞬き
   let isBlinking = false;
-  let blinkTimer = null;
+  window.blinkTimer = null;
 
   // 待機アニメーション
   let idleTime = 0;
@@ -683,13 +683,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   // 自動瞬き
   // =====================================================================
   window.scheduleBlink = function scheduleBlink() {
-    if (blinkTimer) clearTimeout(blinkTimer);
+    if (window.blinkTimer) clearTimeout(window.blinkTimer);
     if (!autoBlinkToggle.checked) return;
     if (window.isObsMode && Date.now() - lastSyncTime < 2000) return;
     if (isCameraActive && isFaceDetected) return;
 
     const delay = 2000 + Math.random() * 4000;
-    blinkTimer = setTimeout(() => {
+    window.blinkTimer = setTimeout(() => {
       if (!autoBlinkToggle.checked || isBlinking) return;
       isBlinking = true;
       tEyeLOpen = 0;
@@ -705,7 +705,10 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   autoBlinkToggle.addEventListener("change", () => {
     if (autoBlinkToggle.checked && !isCameraActive) window.scheduleBlink();
-    else if (blinkTimer) clearTimeout(blinkTimer);
+    else if (window.blinkTimer) {
+      clearTimeout(window.blinkTimer);
+      window.blinkTimer = null;
+    }
     window.saveSettings();
   });
 

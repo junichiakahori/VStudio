@@ -266,7 +266,10 @@ window.initMic = async function initMic() {
         handStatus.textContent = "手認識有効";
         handStatus.classList.add("active");
       }
-      if (blinkTimer) clearTimeout(blinkTimer);
+      if (window.blinkTimer) {
+        clearTimeout(window.blinkTimer);
+        window.blinkTimer = null;
+      }
       if (cameraPreviewToggle.checked)
         cameraPreviewContainer.classList.add("visible");
 
@@ -333,6 +336,10 @@ window.initMic = async function initMic() {
     window.scheduleBlink();
   }
 
+  // 他モジュール（avatar-features.js の部位Tuberモード等）から呼び出せるようグローバル公開
+  window.startCamera = startCamera;
+  window.stopCamera = stopCamera;
+
   async function runCameraLoop() {
     if (!isCameraActive || !faceLandmarker) {
       window._cameraLoopRafId = null;
@@ -390,9 +397,9 @@ window.initMic = async function initMic() {
 
       if (result && result.faceLandmarks && result.faceLandmarks.length > 0) {
         isFaceDetected = true;
-        if (blinkTimer) {
-          clearTimeout(blinkTimer);
-          blinkTimer = null;
+        if (window.blinkTimer) {
+          clearTimeout(window.blinkTimer);
+          window.blinkTimer = null;
         }
 
         const lm = result.faceLandmarks[0];
