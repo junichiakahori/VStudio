@@ -252,6 +252,11 @@ window.stopBgm = function stopBgm() {
 
 // スムーズなフェードアウト停止 (デフォルト 1.8秒)
 window.fadeOutBgm = function (durationMs = 1800) {
+  localStorage.setItem("savedBgmEnabled", "false");
+  if (window._bgmFadeTimer) {
+    clearInterval(window._bgmFadeTimer);
+    window._bgmFadeTimer = null;
+  }
   return new Promise((resolve) => {
     if (!window.bgmIsPlaying) {
       window.stopBgm();
@@ -263,12 +268,13 @@ window.fadeOutBgm = function (durationMs = 1800) {
       const steps = 20;
       const stepInterval = Math.max(10, Math.floor(durationMs / steps));
       let currentStep = 0;
-      const fadeTimer = setInterval(() => {
+      window._bgmFadeTimer = setInterval(() => {
         currentStep++;
         const factor = 1.0 - (currentStep / steps);
         audioEl.volume = Math.max(0.0001, initialVol * factor);
         if (currentStep >= steps) {
-          clearInterval(fadeTimer);
+          clearInterval(window._bgmFadeTimer);
+          window._bgmFadeTimer = null;
           window.stopBgm();
           resolve();
         }
@@ -283,6 +289,11 @@ window.fadeOutBgm = function (durationMs = 1800) {
 // スムーズなフェードイン再生 (デフォルト 2.0秒)
 window.fadeInBgm = async function (durationMs = 2000) {
   if (!window.bgmBuffer && !window.bgmRawArrayBuffer) return;
+  localStorage.setItem("savedBgmEnabled", "true");
+  if (window._bgmFadeTimer) {
+    clearInterval(window._bgmFadeTimer);
+    window._bgmFadeTimer = null;
+  }
   const volSlider = document.getElementById("bgm-volume-slider");
   const parsedVol = volSlider ? parseFloat(volSlider.value) : 50;
   const targetVol = (isNaN(parsedVol) ? 50 : parsedVol) / 100.0;
@@ -330,12 +341,13 @@ window.fadeInBgm = async function (durationMs = 2000) {
       const steps = 20;
       const stepInterval = Math.max(10, Math.floor(durationMs / steps));
       let currentStep = 0;
-      const fadeTimer = setInterval(() => {
+      window._bgmFadeTimer = setInterval(() => {
         currentStep++;
         const factor = currentStep / steps;
         audioEl.volume = Math.min(1.0, Math.max(0.0001, targetVol * factor));
         if (currentStep >= steps) {
-          clearInterval(fadeTimer);
+          clearInterval(window._bgmFadeTimer);
+          window._bgmFadeTimer = null;
           audioEl.volume = Math.min(1.0, Math.max(0.0, targetVol));
         }
       }, stepInterval);
@@ -488,11 +500,18 @@ window.fadeInBgm = async function (durationMs = 2000) {
         if (bgmStopBtn) bgmStopBtn.disabled = false;
         drawBgmWaveform(window.bgmBuffer);
 
-        // 準備ができたら自動再生を試みる
-        if (bgmPlayBtn && !window.bgmIsPlaying) {
-          setTimeout(() => {
-            if (!window.bgmIsPlaying) bgmPlayBtn.click();
-          }, 100);
+        // 前回のBGMオン/オフ記憶を確認し、ON("true")だった場合のみ自動再生する
+        const savedBgmEnabled = localStorage.getItem("savedBgmEnabled");
+        if (savedBgmEnabled === "true") {
+          if (bgmPlayBtn && !window.bgmIsPlaying) {
+            setTimeout(() => {
+              if (!window.bgmIsPlaying) bgmPlayBtn.click();
+            }, 100);
+          }
+        } else {
+          console.log(
+            `[BGM] 前回の状態がOFF（savedBgmEnabled=${savedBgmEnabled ?? "未設定"}）のため、起動時の自動再生をスキップしました`,
+          );
         }
       } catch (error) {
         console.error("BGM decode error on restore:", error);
@@ -504,6 +523,7 @@ window.fadeInBgm = async function (durationMs = 2000) {
   if (bgmPlayBtn) {
     bgmPlayBtn.onclick = async () => {
       console.log("[BGM] Play button clicked (Fade In)!");
+      localStorage.setItem("savedBgmEnabled", "true");
       if (!window.bgmBuffer || !window.bgmAudioContext) {
         console.warn("[BGM] バッファがないかAudioContextが初期化されていません");
         return;
@@ -515,6 +535,7 @@ window.fadeInBgm = async function (durationMs = 2000) {
   if (bgmStopBtn) {
     bgmStopBtn.onclick = () => {
       console.log("[BGM] Stop button clicked (Fade Out)!");
+      localStorage.setItem("savedBgmEnabled", "false");
       fadeOutBgm(1500);
     };
   }
